@@ -1,3 +1,4 @@
+
 import {
   expectedGoals,
   fotmobRequest,
@@ -15,124 +16,159 @@ import {
   summarizeTeamSeasonProfile,
 } from "./fotmob.js";
 
+import { createServer } from "node:http";
+
 const integer = { type: "integer", minimum: 1 };
 const matchReference = { oneOf: [integer, { type: "string", minLength: 1 }] };
 const limit = { type: "integer", minimum: 5, maximum: 20, default: 10 };
-const schema = (properties, required) => ({ type: "object", properties, required, additionalProperties: false });
+const schema = (properties, required) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+});
 
 function positiveInteger(value, name) {
-  if (!Number.isInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`);
+  if (!Number.isInteger(value) || value <= 0)
+    throw new Error(`${name} must be a positive integer`);
   return value;
 }
 
 function historyLimit(value) {
   if (value === undefined) return 10;
-  if (!Number.isInteger(value) || value < 5 || value > 20) throw new Error("limit must be an integer from 5 to 20");
+  if (!Number.isInteger(value) || value < 5 || value > 20)
+    throw new Error("limit must be an integer from 5 to 20");
   return value;
 }
 
-const matchDetails = (matchId) => fotmobRequest(`/matchDetails?matchId=${parseMatchId(matchId)}`);
-const teamData = (teamId) => fotmobRequest(`/teams?id=${positiveInteger(teamId, "teamId")}`);
+const matchDetails = (id) =>
+  fotmobRequest(`/matchDetails?matchId=${parseMatchId(id)}`);
+
+const teamData = (id) =>
+  fotmobRequest(`/teams?id=${positiveInteger(id, "teamId")}`);
 
 const tools = [
   {
     name: "search_fotmob",
-    description: "Search names and get FotMob IDs for teams, players, leagues, and matches.",
+    description: "Search teams, players, leagues and matches.",
     inputSchema: schema({ query: { type: "string", minLength: 2 } }, ["query"]),
     async run({ query }) {
-      if (typeof query !== "string" || query.trim().length < 2) throw new Error("query must contain at least 2 characters");
-      return summarizeSearch(await fotmobRequest(`/search/suggest?term=${encodeURIComponent(query.trim())}&hits=10&lang=en`));
+      return summarizeSearch(await fotmobRequest(
+        `/search/suggest?term=${encodeURIComponent(query.trim())}&hits=10&lang=en`
+      ));
     },
   },
   {
     name: "find_matches",
-    description: "List FotMob matches on a UTC date. Use it when you do not have a match ID.",
-    inputSchema: schema({ date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, ["date"]),
+    description: "Find FotMob matches on a UTC date.",
+    inputSchema: schema({ date: { type: "string" } }, ["date"]),
     async run({ date }) {
-      if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("date must use YYYY-MM-DD");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+        throw new Error("date must use YYYY-MM-DD");
       const data = await fotmobRequest(`/matches?date=${date.replaceAll("-", "")}`);
-      return (data.leagues ?? []).flatMap((league) => (league.matches ?? []).map((match) => summarizeMatch({ ...match, league: { name: league.name } })));
+      return (data.leagues ?? []).flatMap(league =>
+        (league.matches ?? []).map(match =>
+          summarizeMatch({ ...match, league: { name: league.name } })
+        )
+      );
     },
   },
   {
     name: "get_team_season_profile",
-    description: "Get a team's table record, xG, xGA, xPoints, and FIFA ranking when present.",
+    description: "Get team table, xG, xGA and season profile.",
     inputSchema: schema({ teamId: integer }, ["teamId"]),
-    async run({ teamId }) { return summarizeTeamSeasonProfile(await teamData(teamId), teamId); },
+    async run({ teamId }) {
+      return summarizeTeamSeasonProfile(await teamData(teamId), teamId);
+    },
   },
   {
     name: "get_team_availability",
-    description: "List injured players and their reported return dates.",
+    description: "Get injured players and return dates.",
     inputSchema: schema({ teamId: integer }, ["teamId"]),
-    async run({ teamId }) { return summarizeAvailability(await teamData(teamId)); },
+    async run({ teamId }) {
+      return summarizeAvailability(await teamData(teamId));
+    },
   },
   {
     name: "get_player_workload",
-    description: "Get a player's recent minutes, last appearance, and injury status.",
+    description: "Get player recent minutes and injury status.",
     inputSchema: schema({ playerId: integer }, ["playerId"]),
-    async run({ playerId }) { return summarizePlayerWorkload(await fotmobRequest(`/playerData?id=${positiveInteger(playerId, "playerId")}`)); },
+    async run({ playerId }) {
+      return summarizePlayerWorkload(await fotmobRequest(`/playerData?id=${positiveInteger(playerId, "playerId")}`));
+    },
   },
   {
     name: "get_goalkeeper_match_stats",
-    description: "Get saves, shots on target faced, save percentage, xGOT faced, and goals prevented. matchId may be an ID or FotMob URL.",
+    description: "Get goalkeeper match statistics.",
     inputSchema: schema({ matchId: matchReference }, ["matchId"]),
-    async run({ matchId }) { return summarizeGoalkeepers(await matchDetails(matchId)); },
+    async run({ matchId }) {
+      return summarizeGoalkeepers(await matchDetails(matchId));
+    },
   },
   {
     name: "get_team_game_state_record",
-    description: "Count recent wins, draws, and losses after a team led or trailed.",
+    description: "Get team results after leading or trailing.",
     inputSchema: schema({ teamId: integer, limit }, ["teamId"]),
-    async run({ teamId, limit: requestedLimit }) {
-      const count = historyLimit(requestedLimit);
+    async run({ teamId, limit: n }) {
       const team = await teamData(teamId);
-      const fixtures = recentFixtures(team, count);
-      const details = await Promise.all(fixtures.map(async (fixture) => {
-        try { return [fixture.id, await matchDetails(fixture.id)]; }
-        catch { return [fixture.id, null]; }
+      const fixtures = recentFixtures(team, historyLimit(n));
+      const details = await Promise.all(fixtures.map(async f => {
+        try { return [f.id, await matchDetails(f.id)]; }
+        catch { return [f.id, null]; }
       }));
       return summarizeGameStateRecords(teamId, fixtures, new Map(details));
     },
   },
   {
     name: "get_match_prediction_context",
-    description: "Get the clock, events, lineups, momentum, form, head-to-head, weather, venue, and competition. matchId may be an ID or FotMob URL.",
+    description: "Get match events, lineups, momentum, form and H2H.",
     inputSchema: schema({ matchId: matchReference }, ["matchId"]),
-    async run({ matchId }) { return summarizePredictionContext(await matchDetails(matchId)); },
+    async run({ matchId }) {
+      return summarizePredictionContext(await matchDetails(matchId));
+    },
   },
   {
     name: "get_team_form",
-    description: "Get recent results and home/away splits, with ranking and per-match xG when present.",
+    description: "Get recent team form and home away splits.",
     inputSchema: schema({ teamId: integer, limit }, ["teamId"]),
-    async run({ teamId, limit: requestedLimit }) {
-      const count = historyLimit(requestedLimit);
+    async run({ teamId, limit: n }) {
+      const count = historyLimit(n);
       const team = await teamData(teamId);
       const fixtures = recentFixtures(team, count);
-      const xg = await Promise.all(fixtures.map(async (fixture) => {
-        try { return [fixture.id, expectedGoals(await matchDetails(fixture.id))]; }
-        catch { return [fixture.id, {}]; }
+      const xg = await Promise.all(fixtures.map(async f => {
+        try { return [f.id, expectedGoals(await matchDetails(f.id))]; }
+        catch { return [f.id, {}]; }
       }));
       return summarizeTeamForm(team, teamId, count, new Map(xg));
     },
   },
   {
     name: "get_match_stats",
-    description: "Get the score plus deduplicated team and player stats. matchId may be an ID or FotMob URL.",
+    description: "Get match score and team/player statistics.",
     inputSchema: schema({ matchId: matchReference }, ["matchId"]),
-    async run({ matchId }) { return summarizeDetails(await matchDetails(matchId)); },
+    async run({ matchId }) {
+      return summarizeDetails(await matchDetails(matchId));
+    },
   },
 ];
 
 const publicTools = tools.map(({ run, ...tool }) => tool);
 
-function send(message) {
-  process.stdout.write(`${JSON.stringify(message)}\n`);
-}
-
 async function handle(message) {
-  if (!message || message.jsonrpc !== "2.0" || !("method" in message)) return;
-  if (!("id" in message)) return;
-  const reply = (result) => send({ jsonrpc: "2.0", id: message.id, result });
-  const error = (code, text) => send({ jsonrpc: "2.0", id: message.id, error: { code, message: text } });
+  const reply = (result) => ({ jsonrpc: "2.0", id: message.id, result });
+  const error = (code, text) => ({
+    jsonrpc: "2.0",
+    id: message.id ?? null,
+    error: { code, message: text },
+  });
+
+  if (!message || message.jsonrpc !== "2.0" || !message.method)
+    return error(-32600, "Invalid request");
+
+  if (message.method === "notifications/initialized")
+    return null;
+
+  if (!("id" in message)) return null;
 
   if (message.method === "initialize") {
     return reply({
@@ -141,40 +177,77 @@ async function handle(message) {
       serverInfo: { name: "fotmob", version: "0.1.0" },
     });
   }
-  if (message.method === "ping") return reply({});
-  if (message.method === "tools/list") return reply({ tools: publicTools });
-  if (message.method !== "tools/call") return error(-32601, "Method not found");
 
-  const tool = tools.find((candidate) => candidate.name === message.params?.name);
-  if (!tool) return error(-32602, `Unknown tool: ${message.params?.name ?? ""}`);
+  if (message.method === "ping") return reply({});
+  if (message.method === "tools/list")
+    return reply({ tools: publicTools });
+
+  if (message.method !== "tools/call")
+    return error(-32601, "Method not found");
+
+  const tool = tools.find(t => t.name === message.params?.name);
+  if (!tool)
+    return error(-32602, "Unknown tool");
+
   try {
     const result = await tool.run(message.params?.arguments ?? {});
-    return reply({ content: [{ type: "text", text: JSON.stringify(result, null, 2) }] });
-  } catch (cause) {
-    const text = cause instanceof Error ? cause.message : String(cause);
-    return reply({ content: [{ type: "text", text: `Error: ${text}` }], isError: true });
+    return reply({
+      content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+    });
+  } catch (e) {
+    return reply({
+      content: [{ type: "text", text: `Error: ${e.message}` }],
+      isError: true,
+    });
   }
 }
 
-let buffer = "";
-let queue = Promise.resolve();
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  const lines = buffer.split(/\r?\n/);
-  buffer = lines.pop() ?? "";
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    queue = queue.then(() => {
-      let message;
-      try { message = JSON.parse(line); }
-      catch {
-        send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
-        return;
-      }
-      return handle(message);
-    }).catch((cause) => {
-      process.stderr.write(`${cause instanceof Error ? cause.message : String(cause)}\n`);
-    });
+const server = createServer(async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, MCP-Protocol-Version");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+
+  if (req.method === "OPTIONS") {
+    res.writeHead(204).end();
+    return;
   }
+
+  if (req.url === "/") {
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.end("FotMob MCP server is running");
+    return;
+  }
+
+  if (req.url !== "/mcp" || req.method !== "POST") {
+    res.writeHead(404).end("Not found");
+    return;
+  }
+
+  let body = "";
+  for await (const chunk of req) body += chunk;
+
+  try {
+    const message = JSON.parse(body);
+    const result = await handle(message);
+
+    if (result === null) {
+      res.writeHead(202).end();
+      return;
+    }
+
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(result));
+  } catch {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32700, message: "Parse error" },
+    }));
+  }
+});
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`FotMob MCP listening on port ${PORT}`);
 });
