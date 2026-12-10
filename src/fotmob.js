@@ -20,9 +20,6 @@ async function fotmobRequest(path, fetcher = fetch) {
       `x-mas-rejected=${rejected}; body=${body.slice(0, 300)}`
     );
   }
-
-  return response.json();
-}
     signal: AbortSignal.timeout(15e3)
   });
   if (!response.ok) throw new Error(`FotMob request failed with HTTP ${response.status}`);
