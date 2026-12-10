@@ -1,7 +1,28 @@
 const API_BASE = "https://www.fotmob.com/api/data";
+
 async function fotmobRequest(path, fetcher = fetch) {
   const response = await fetcher(`${API_BASE}${path}`, {
-    headers: { accept: "application/json" },
+    headers: {
+      accept: "application/json",
+      "user-agent": "Mozilla/5.0 (compatible; FotMoCP/1.0)",
+      referer: "https://www.fotmob.com/",
+      "accept-language": "en-US,en;q=0.9"
+    },
+    signal: AbortSignal.timeout(15000)
+  });
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    const rejected = response.headers?.get?.("x-mas-rejected") ?? "none";
+
+    throw new Error(
+      `FotMob request failed: HTTP ${response.status}; ` +
+      `x-mas-rejected=${rejected}; body=${body.slice(0, 300)}`
+    );
+  }
+
+  return response.json();
+}
     signal: AbortSignal.timeout(15e3)
   });
   if (!response.ok) throw new Error(`FotMob request failed with HTTP ${response.status}`);
