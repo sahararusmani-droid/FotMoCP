@@ -20,27 +20,42 @@ async function fotmobRequest(path, fetcher = fetch) {
       `x-mas-rejected=${rejected}; body=${body.slice(0, 300)}`
     );
   }
-    signal: AbortSignal.timeout(15e3)
-  });
-  if (!response.ok) throw new Error(`FotMob request failed with HTTP ${response.status}`);
+
   return response.json();
 }
+
 function parseMatchId(value) {
   if (Number.isSafeInteger(value) && value > 0) return value;
-  if (typeof value !== "string") throw new Error("matchId must be a positive match ID or FotMob URL");
+
+  if (typeof value !== "string") {
+    throw new Error("matchId must be a positive match ID or FotMob URL");
+  }
+
   const input = value.trim();
-  if (/^\d+$/.test(input) && Number.isSafeInteger(Number(input)) && Number(input) > 0) return Number(input);
+
+  if (/^\d+$/.test(input) &&
+      Number.isSafeInteger(Number(input)) &&
+      Number(input) > 0) return Number(input);
+
   try {
     const url = new URL(input);
-    if (url.hostname !== "fotmob.com" && !url.hostname.endsWith(".fotmob.com")) throw new Error();
+
+    if (url.hostname !== "fotmob.com" &&
+        !url.hostname.endsWith(".fotmob.com")) throw new Error();
+
     const candidate = url.hash.slice(1) || url.searchParams.get("matchId");
-    if (/^\d+$/.test(candidate) && Number.isSafeInteger(Number(candidate)) && Number(candidate) > 0) return Number(candidate);
+
+    if (/^\d+$/.test(candidate) &&
+        Number.isSafeInteger(Number(candidate)) &&
+        Number(candidate) > 0) return Number(candidate);
   } catch {}
+
   throw new Error("matchId must be a positive match ID or FotMob URL");
 }
+
 function numericId(value) {
   return /^\d+$/.test(String(value)) ? Number(value) : value;
-}
+}     
 function summarizeSearch(data) {
   const groups = Array.isArray(data) ? data : [];
   const primary = groups.find((group) => group.title?.key === "all")?.suggestions;
